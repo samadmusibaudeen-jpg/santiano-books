@@ -6,53 +6,39 @@ const API =
   window.SANTIANO_API ||
   "https://ent-books.onrender.com/api";
 
-
 const SUPABASE_COVERS_URL =
   "https://zzgjyznobxsfktcaaple.supabase.co/storage/v1/object/public/covers";
 
+/* Books currently shown on the page */
+let libraryList = [];
 
-/* =====================================================
-   AUTH TOKEN
-===================================================== */
+
+/* ---------- login and user ---------- */
 
 function getAuthToken() {
   return localStorage.getItem("santianoToken");
 }
 
-
-/* =====================================================
-   USER
-===================================================== */
-
 function getUser() {
   try {
-    return JSON.parse(
-      localStorage.getItem("santianoUser") || "null"
-    );
+    return JSON.parse(localStorage.getItem("santianoUser") || "null");
   } catch {
     return null;
   }
 }
 
-
-/* =====================================================
-   CART KEY
-===================================================== */
-
 function getCartKey() {
   const user = getUser();
+  return user && user.id ? `santianoCart_${user.id}` : "santianoCart_guest";
+}
 
-  if (user && user.id) {
-    return `santianoCart_${user.id}`;
-  }
-
-  return "santianoCart_guest";
+function redirectToLogin() {
+  localStorage.setItem("santianoLoginReturn", "library.html");
+  window.location.href = "login.html";
 }
 
 
-/* =====================================================
-   PAGE COUNT
-===================================================== */
+/* ---------- helpers ---------- */
 
 function pagesLabel(book) {
   const n = Number(book && book.pages);
@@ -60,1341 +46,354 @@ function pagesLabel(book) {
   return `${n.toLocaleString("en-NG")} page${n === 1 ? "" : "s"}`;
 }
 
-
-/* =====================================================
-   COVER URL
-===================================================== */
-
 function coverUrl(coverKey) {
-  if (!coverKey) {
-    return "";
-  }
+  if (!coverKey) return "";
 
-  let cleanKey =
-    String(coverKey).trim();
+  const key = String(coverKey).trim();
+  if (/^https?:\/\//i.test(key)) return key;
 
-  if (
-    cleanKey.startsWith("http://") ||
-    cleanKey.startsWith("https://")
-  ) {
-    return cleanKey;
-  }
+  const clean = key
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/^api\/files\/(covers\/)?/i, "")
+    .replace(/^(uploads\/)?covers\//i, "");
 
-  cleanKey =
-    cleanKey
-      .replace(
-        /^uploads[\\/]+covers[\\/]+/i,
-        ""
-      )
-      .replace(
-        /^covers[\\/]+/i,
-        ""
-      )
-      .replace(
-        /[\\/]+/g,
-        "/"
-      );
-
-  return `${SUPABASE_COVERS_URL}/${cleanKey
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/")}`;
+  return `${SUPABASE_COVERS_URL}/${clean.split("/").map(encodeURIComponent).join("/")}`;
 }
-
-
-/* =====================================================
-   HTML SECURITY
-===================================================== */
 
 function escapeHTML(value) {
   return String(value ?? "").replace(
     /[&<>"']/g,
-    character =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#039;"
-      })[character]
+    c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" })[c]
   );
 }
-
-
-/* =====================================================
-   DATE
-===================================================== */
 
 function formatDate(date) {
-  if (!date) {
-    return "";
-  }
-
-  const parsed =
-    new Date(date);
-
-  if (
-    Number.isNaN(
-      parsed.getTime()
-    )
-  ) {
-    return "";
-  }
-
-  return parsed.toLocaleDateString(
-    "en-US",
-    {
-      year: "numeric",
-      month: "short",
-      day: "numeric"
-    }
-  );
+  if (!date) return "";
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric"
+  });
 }
 
 
-/* =====================================================
-   LOGIN REDIRECT
-===================================================== */
-
-function redirectToLogin() {
-  localStorage.setItem(
-    "santianoLibraryReturn",
-    "library.html"
-  );
-
-  window.location.href =
-    "login.html";
-}
-
-
-/* =====================================================
-   DOWNLOAD BOOK
-   SERVER ONLY AUTHORIZES THE REQUEST.
-
-   SUPABASE PROVIDES THE ACTUAL TEMPORARY
-   SIGNED DOWNLOAD URL.
-
-   RENDER DOES NOT STREAM THE PDF.
-===================================================== */
-
-async function downloadBook(
-  bookId,
-  bookTitle,
-  bookAuthor = "Santiano Books"
-) {
-
-  const token =
-    getAuthToken();
-
-  if (!token) {
-    redirectToLogin();
-    return;
-  }
-
-
-  const button =
-    document.querySelector(
-      `[data-download-book="${bookId}"]`
-    );
-
-
-  const originalText =
-    button
-      ? button.textContent
-      : "DOWNLOAD";
-
-
-  try {
-
-    /* ---------------------------------------------
-       BUTTON STATE
-    --------------------------------------------- */
-
-    if (button) {
-      button.disabled = true;
-      button.textContent =
-        "PREPARING...";
-    }
-
-
-    /* ---------------------------------------------
-       ASK BACKEND FOR TEMPORARY SUPABASE URL
-
-       IMPORTANT:
-       Only a small authorization request
-       goes through Render.
-
-       The ebook itself does NOT go through Render.
-    --------------------------------------------- */
-
-    const response =
-      await fetch(
-        `${API}/library/${encodeURIComponent(bookId)}/download`,
-        {
-          method: "GET",
-
-          headers: {
-            Authorization:
-              `Bearer ${token}`
-          }
-        }
-      );
-
-
-    /* ---------------------------------------------
-       AUTHENTICATION ERROR
-    --------------------------------------------- */
-
-    if (
-      response.status === 401
-    ) {
-
-      localStorage.removeItem(
-        "santianoToken"
-      );
-
-      localStorage.removeItem(
-        "santianoUser"
-      );
-
-      redirectToLogin();
-
-      return;
-    }
-
-
-    /* ---------------------------------------------
-       READ SERVER RESPONSE
-    --------------------------------------------- */
-
-    const contentType =
-      response.headers.get(
-        "content-type"
-      ) || "";
-
-
-    let data = {};
-
-
-    if (
-      contentType.includes(
-        "application/json"
-      )
-    ) {
-
-      data =
-        await response
-          .json()
-          .catch(
-            () => ({})
-          );
-
-    }
-
-
-    /* ---------------------------------------------
-       SERVER ERROR
-    --------------------------------------------- */
-
-    if (!response.ok) {
-
-      throw new Error(
-        data.error ||
-        "Unable to prepare this book for download."
-      );
-
-    }
-
-
-    /* ---------------------------------------------
-       CHECK SIGNED URL
-    --------------------------------------------- */
-
-    if (
-      !data.download_url
-    ) {
-
-      throw new Error(
-        "The server did not provide a temporary download link."
-      );
-
-    }
-
-
-    /* ---------------------------------------------
-       GET SUPABASE SIGNED URL
-    --------------------------------------------- */
-
-    const temporaryUrl =
-      String(
-        data.download_url
-      );
-
-
-    /* ---------------------------------------------
-       GET EXPIRATION TIME
-
-       Backend currently returns:
-
-       expires_in: 300
-
-       = 5 minutes
-    --------------------------------------------- */
-
-    const expiresIn =
-      Number(
-        data.expires_in
-      ) || 300;
-
-
-    /* ---------------------------------------------
-       CREATE TEMPORARY DOWNLOAD PAGE
-
-       The Supabase signed URL is passed to
-       download.html.
-
-       The actual PDF is still hosted by Supabase.
-    --------------------------------------------- */
-
-    const temporaryPage =
-      new URL(
-        "download.html",
-        window.location.href
-      );
-
-
-    temporaryPage.searchParams.set(
-      "url",
-      temporaryUrl
-    );
-
-
-    temporaryPage.searchParams.set(
-      "title",
-      data.title ||
-      bookTitle ||
-      "Santiano Book"
-    );
-
-
-    temporaryPage.searchParams.set(
-      "author",
-      data.author ||
-      bookAuthor ||
-      "Santiano Books"
-    );
-
-
-    temporaryPage.searchParams.set(
-  "expires_at",
-  String(
-    data.expires_at
-  )
-    );
-
-
-    /* ---------------------------------------------
-       OPEN TEMPORARY DOWNLOAD PAGE
-    --------------------------------------------- */
-
-    window.open(
-      temporaryPage.href,
-      "_blank"
-    );
-
-
-    /* ---------------------------------------------
-       UPDATE LIBRARY BUTTON
-    --------------------------------------------- */
-
-    if (button) {
-
-      button.textContent =
-        "DOWNLOAD AGAIN";
-
-      button.dataset.downloaded =
-        "true";
-
-    }
-
-
-    /* ---------------------------------------------
-       LOG EXPIRATION
-    --------------------------------------------- */
-
-    console.log(
-      `Santiano Books: Supabase temporary download URL created. Expires in ${expiresIn} seconds.`
-    );
-
-
-  } catch (error) {
-
-    console.error(
-      "Santiano download error:",
-      error
-    );
-
-
-    showToast(
-      error.message ||
-      "Unable to download this book."
-    );
-
-
-  } finally {
-
-    if (button) {
-
-      button.disabled =
-        false;
-
-
-      if (
-        button.textContent ===
-        "PREPARING..."
-      ) {
-
-        button.textContent =
-          originalText;
-
-      }
-
-    }
-
-  }
-}
-
-
-/* =====================================================
-   TOAST MESSAGE
-===================================================== */
+/* ---------- toast ---------- */
 
 let toastTimer = null;
 
-
 function showToast(message) {
-
-  let toast =
-    document.getElementById(
-      "santianoToast"
-    );
-
+  let toast = document.getElementById("santianoToast");
 
   if (!toast) {
-
-    toast =
-      document.createElement("div");
-
-    toast.id =
-      "santianoToast";
-
-    toast.setAttribute(
-      "role",
-      "status"
-    );
-
-    toast.setAttribute(
-      "aria-live",
-      "polite"
-    );
-
+    toast = document.createElement("div");
+    toast.id = "santianoToast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
     toast.style.cssText = `
-      position: fixed;
-      left: 50%;
-      bottom: 28px;
+      position: fixed; left: 50%; bottom: 28px;
       transform: translate(-50%, 20px);
-      max-width: min(90vw, 420px);
-      padding: 12px 20px;
-      border: 2px solid #1b1813;
-      border-radius: 99px;
-      background: #1f4d3a;
-      color: #fffdf8;
-      font-size: 14px;
-      font-weight: 700;
-      text-align: center;
+      max-width: min(90vw, 420px); padding: 12px 20px;
+      border: 2px solid #1b1813; border-radius: 99px;
+      background: #1f4d3a; color: #fffdf8;
+      font-size: 14px; font-weight: 700; text-align: center;
       box-shadow: 4px 4px 0 #1b1813;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity .25s, transform .25s;
-      z-index: 9999;
+      opacity: 0; pointer-events: none;
+      transition: opacity .25s, transform .25s; z-index: 9999;
     `;
-
     document.body.appendChild(toast);
-
   }
 
-
-  toast.textContent =
-    message;
-
+  toast.textContent = message;
 
   requestAnimationFrame(() => {
-
     toast.style.opacity = "1";
-
-    toast.style.transform =
-      "translate(-50%, 0)";
-
+    toast.style.transform = "translate(-50%, 0)";
   });
 
-
   clearTimeout(toastTimer);
-
-  toastTimer =
-    setTimeout(() => {
-
-      toast.style.opacity = "0";
-
-      toast.style.transform =
-        "translate(-50%, 20px)";
-
-    }, 3500);
-
+  toastTimer = setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transform = "translate(-50%, 20px)";
+  }, 3500);
 }
 
 
-/* =====================================================
-   REPURCHASE
-   No browser popup. The checkout page already tells
-   the user they own this book and they must still
-   press PAY, so nothing is charged by accident.
-===================================================== */
+/* ---------- download ---------- */
 
-function confirmRepurchase(
-  bookId,
-  bookTitle,
-  bookData
-) {
-
-  startRepurchase(
-    bookId,
-    bookTitle,
-    bookData
-  );
-}
-
-
-/* =====================================================
-   START REPURCHASE
-===================================================== */
-
-async function startRepurchase(
-  bookId,
-  bookTitle,
-  bookData
-) {
-
-  const token =
-    getAuthToken();
-
-
+async function downloadBook(book) {
+  const token = getAuthToken();
   if (!token) {
     redirectToLogin();
     return;
   }
 
-
-  const button =
-    document.querySelector(
-      `[data-download-book="${bookId}"]`
-    );
-
+  const button = document.querySelector(`[data-download-book="${Number(book.id)}"]`);
+  const originalText = button ? button.textContent : "";
 
   try {
-
     if (button) {
-
-      button.disabled =
-        true;
-
-      button.textContent =
-        "PREPARING PAYMENT...";
-
+      button.disabled = true;
+      button.textContent = "PREPARING...";
     }
 
+    const response = await fetch(
+      `${API}/library/${encodeURIComponent(book.id)}/download`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
 
-    const response =
-      await fetch(
-        `${API}/orders/draft`,
-        {
-          method: "POST",
+    if (response.status === 401) {
+      localStorage.removeItem("santianoToken");
+      localStorage.removeItem("santianoUser");
+      redirectToLogin();
+      return;
+    }
 
-          headers: {
-            "Content-Type":
-              "application/json",
-
-            Authorization:
-              `Bearer ${token}`
-          },
-
-          body:
-            JSON.stringify({
-              items: [
-                {
-                  book_id:
-                    Number(bookId),
-
-                  quantity:
-                    1
-                }
-              ]
-            })
-        }
-      );
-
-
-    const data =
-      await response.json();
-
+    const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-
-      throw new Error(
-        data.error ||
-        "Unable to create your new order."
-      );
-
+      throw new Error(data.error || "Unable to prepare this book for download.");
     }
 
-
-    if (!data.order) {
-
-      throw new Error(
-        "The server did not return an order."
-      );
-
+    if (!data.download_url) {
+      throw new Error("The server did not provide a temporary download link.");
     }
 
+    const page = new URL("download.html", window.location.href);
+    page.searchParams.set("url", data.download_url);
+    page.searchParams.set("title", data.title || book.title || "Your ENT Book");
+    page.searchParams.set("author", data.author || book.author || "ENT Books");
 
-    const orderId =
-      Number(
-        data.order.id
-      );
-
-
-    if (
-      !Number.isInteger(
-        orderId
-      ) ||
-      orderId <= 0
-    ) {
-
-      throw new Error(
-        "The server returned an invalid order ID."
-      );
-
+    if (data.expires_at) {
+      page.searchParams.set("expires_at", String(data.expires_at));
     }
 
-
-    /* ---------------------------------------------
-       TEMPORARY REPURCHASE CART
-       Stored separately: the real cart is never touched.
-    --------------------------------------------- */
-
-    const temporaryCart = [
-
-      {
-        id:
-          Number(bookId),
-
-        title:
-          bookTitle,
-
-        author:
-          bookData.author ||
-          "Santiano Books",
-
-        description:
-          bookData.description ||
-          "",
-
-        category:
-          bookData.category ||
-          "General",
-
-        price_kobo:
-          Number(
-            bookData.price_kobo ||
-            0
-          ),
-
-        cover_key:
-          bookData.cover_key ||
-          "",
-
-        qty:
-          1
-      }
-
-    ];
-
-
-    localStorage.setItem(
-      "santianoRepurchaseCart",
-
-      JSON.stringify(
-        temporaryCart
-      )
-    );
-
-
-    /* ---------------------------------------------
-       PENDING ORDER
-    --------------------------------------------- */
-
-    const pendingOrder = {
-
-      ...data.order,
-
-      id:
-        orderId,
-
-      total_kobo:
-        Number(
-          data.order.total_kobo ||
-          0
-        ),
-
-      currency:
-        String(
-          data.order.currency ||
-          "NGN"
-        ).toUpperCase()
-
-    };
-
-
-    localStorage.setItem(
-      "santianoPendingOrder",
-
-      JSON.stringify(
-        pendingOrder
-      )
-    );
-
-
-    /* ---------------------------------------------
-       REPURCHASE FLAG
-    --------------------------------------------- */
-
-    localStorage.setItem(
-      "santianoRepurchase",
-      "1"
-    );
-
-
-    /* ---------------------------------------------
-       GO TO CHECKOUT
-    --------------------------------------------- */
-
-    window.location.href =
-      "checkout.html";
-
+    /* Same tab, so phones do not block it as a pop-up */
+    window.location.href = page.href;
 
   } catch (error) {
-
-    console.error(
-      "Santiano repurchase error:",
-      error
-    );
-
-
-    showToast(
-      error.message ||
-      "Unable to continue with payment."
-    );
-
-
+    console.error("Santiano download error:", error);
+    showToast(error.message || "Unable to download this book.");
+  } finally {
     if (button) {
-
-      button.disabled =
-        false;
-
-      button.textContent =
-        "DOWNLOAD AGAIN";
-
+      button.disabled = false;
+      button.textContent = originalText;
     }
-
   }
 }
 
 
-/* =====================================================
-   LIBRARY ACTION
-===================================================== */
+/* ---------- buy again ---------- */
 
-function handleLibraryAction(
-  bookId,
-  bookTitle,
-  hasDownloaded,
-  bookData
-) {
-
-  if (hasDownloaded) {
-
-    confirmRepurchase(
-      bookId,
-      bookTitle,
-      bookData
-    );
-
+async function startRepurchase(book) {
+  const token = getAuthToken();
+  if (!token) {
+    redirectToLogin();
     return;
   }
 
+  const button = document.querySelector(`[data-download-book="${Number(book.id)}"]`);
 
-  downloadBook(
-    bookId,
-    bookTitle,
-    bookData.author ||
-      "Santiano Books"
-  );
+  try {
+    if (button) {
+      button.disabled = true;
+      button.textContent = "PREPARING PAYMENT...";
+    }
+
+    const response = await fetch(`${API}/orders/draft`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ items: [{ book_id: Number(book.id), quantity: 1 }] })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to create your new order.");
+    }
+
+    const orderId = Number(data.order && data.order.id);
+
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      throw new Error("The server did not return a valid order.");
+    }
+
+    /* Separate cart: the real cart is not touched */
+    localStorage.setItem("santianoRepurchaseCart", JSON.stringify([{
+      id: Number(book.id),
+      title: book.title,
+      author: book.author || "Santiano Books",
+      description: book.description || "",
+      category: book.category || "General",
+      pages: Number(book.pages) || null,
+      price_kobo: Number(book.price_kobo || 0),
+      cover_key: book.cover_key || "",
+      qty: 1
+    }]));
+
+    localStorage.setItem("santianoPendingOrder", JSON.stringify({
+      ...data.order,
+      id: orderId,
+      total_kobo: Number(data.order.total_kobo || 0),
+      currency: String(data.order.currency || "NGN").toUpperCase()
+    }));
+
+    localStorage.setItem("santianoRepurchase", "1");
+
+    window.location.href = "checkout.html";
+
+  } catch (error) {
+    console.error("Santiano repurchase error:", error);
+    showToast(error.message || "Unable to continue with payment.");
+
+    if (button) {
+      button.disabled = false;
+      button.textContent = "DOWNLOAD AGAIN";
+    }
+  }
 }
 
 
-/* =====================================================
-   BOOK CARD
-===================================================== */
+/* ---------- cards ---------- */
 
-function libraryBookCard(
-  book
-) {
+function openLibraryBook(id) {
+  const book = libraryList.find(b => Number(b.id) === Number(id));
+  if (!book) return;
 
-  const cover =
-    coverUrl(
-      book.cover_key
-    );
+  if (book.downloaded_at) {
+    startRepurchase(book);
+  } else {
+    downloadBook(book);
+  }
+}
 
-
-  const hasDownloaded =
-    Boolean(
-      book.downloaded_at
-    );
-
-
-  const buttonText =
-    hasDownloaded
-      ? "DOWNLOAD AGAIN"
-      : "DOWNLOAD";
-
-
-  const bookData =
-    encodeURIComponent(
-      JSON.stringify({
-
-        author:
-          book.author ||
-          "",
-
-        description:
-          book.description ||
-          "",
-
-        category:
-          book.category ||
-          "General",
-
-        price_kobo:
-          Number(
-            book.price_kobo ||
-            0
-          ),
-
-        cover_key:
-          book.cover_key ||
-          ""
-
-      })
-    );
-
-
-  const safeTitle =
-    escapeHTML(
-      book.title
-    ).replace(
-      /'/g,
-      "\\'"
-    );
-
+function libraryBookCard(book) {
+  const cover = coverUrl(book.cover_key);
+  const pages = pagesLabel(book);
 
   return `
     <article class="book-card">
-
       <div class="cover">
-
-        ${
-          cover
-
-            ? `
-              <img
-                src="${escapeHTML(cover)}"
-                alt="${escapeHTML(
-                  book.title
-                )} cover"
-
-                style="
-                  width:100%;
-                  height:100%;
-                  object-fit:cover;
-                  border-radius:inherit;
-                  display:block;
-                "
-
-                onerror="
-                  this.style.display='none';
-                "
-              >
-            `
-
-            : `
-              <h3>
-                ${escapeHTML(
-                  book.title
-                )}
-              </h3>
-
-              <small>
-                SANTIANO BOOKS
-              </small>
-            `
-        }
-
+        ${cover
+          ? `<img src="${escapeHTML(cover)}" alt="${escapeHTML(book.title)} cover">`
+          : `<small>${escapeHTML(book.title)}</small>`}
       </div>
-
-
-      <h3>
-        ${escapeHTML(
-          book.title
-        )}
-      </h3>
-
-
-      <div class="category">
-        ${escapeHTML(
-          book.category ||
-          "General"
-        )}
-      </div>
-
-
-      ${
-        pagesLabel(book)
-          ? `<div class="book-pages" style="margin-top:6px;font-size:13px;color:var(--muted);">${escapeHTML(pagesLabel(book))}</div>`
-          : ""
-      }
-
-
-      <div class="library-date muted">
-
-        Purchased:
-
-        ${formatDate(
-          book.purchased_at
-        )}
-
-      </div>
-
-
-      <div class="ownership-status">
-        ✓ OWNED
-      </div>
-
-
+      <h3>${escapeHTML(book.title)}</h3>
+      <div class="category">${escapeHTML(book.category || "General")}</div>
+      ${pages ? `<small>${escapeHTML(pages)}</small>` : ""}
+      <div class="library-date muted">Purchased: ${formatDate(book.purchased_at)}</div>
+      <div class="ownership-status">✓ OWNED</div>
       <div class="book-actions">
-
-        <button
-          type="button"
-
-          data-download-book="${Number(
-            book.id
-          )}"
-
-          data-downloaded="${
-            hasDownloaded
-              ? "true"
-              : "false"
-          }"
-
-          onclick="
-            handleLibraryAction(
-              ${Number(book.id)},
-
-              '${safeTitle}',
-
-              ${hasDownloaded},
-
-              JSON.parse(
-                decodeURIComponent(
-                  '${bookData}'
-                )
-              )
-            )
-          "
-        >
-
-          ${buttonText}
-
+        <button type="button" data-download-book="${Number(book.id)}"
+          style="grid-column: 1 / -1"
+          onclick="openLibraryBook(${Number(book.id)})">
+          ${book.downloaded_at ? "DOWNLOAD AGAIN" : "DOWNLOAD"}
         </button>
-
       </div>
-
     </article>
   `;
 }
 
 
-/* =====================================================
-   LOAD LIBRARY
-===================================================== */
+/* ---------- load library ---------- */
 
 async function loadLibrary() {
+  const message = document.querySelector("[data-library-message]");
+  const grid = document.querySelector("[data-library-grid]");
+  if (!message || !grid) return;
 
-  const message =
-    document.querySelector(
-      "[data-library-message]"
-    );
-
-
-  const grid =
-    document.querySelector(
-      "[data-library-grid]"
-    );
-
-
-  if (
-    !message ||
-    !grid
-  ) {
-    return;
-  }
-
-
-  const token =
-    getAuthToken();
-
-
+  const token = getAuthToken();
   if (!token) {
-
     redirectToLogin();
-
     return;
-
   }
 
-
-  message.textContent =
-    "Loading your library...";
-
+  message.textContent = "Loading your library...";
 
   try {
+    const response = await fetch(`${API}/library`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
 
-    const response =
-      await fetch(
-        `${API}/library`,
-        {
-          method: "GET",
-
-          headers: {
-            Authorization:
-              `Bearer ${token}`
-          }
-        }
-      );
-
-
-    const data =
-      await response.json();
-
-
-    /* ---------------------------------------------
-       AUTH ERROR
-    --------------------------------------------- */
-
-    if (
-      response.status === 401 ||
-      response.status === 403
-    ) {
-
-      localStorage.removeItem(
-        "santianoToken"
-      );
-
-      localStorage.removeItem(
-        "santianoUser"
-      );
-
+    if (response.status === 401 || response.status === 403) {
+      localStorage.removeItem("santianoToken");
+      localStorage.removeItem("santianoUser");
       redirectToLogin();
-
       return;
-
     }
 
-
-    /* ---------------------------------------------
-       SERVER ERROR
-    --------------------------------------------- */
+    const data = await response.json();
 
     if (!response.ok) {
-
-      throw new Error(
-        data.error ||
-        "Unable to load your library."
-      );
-
+      throw new Error(data.error || "Unable to load your library.");
     }
 
+    libraryList = Array.isArray(data.books) ? data.books : [];
 
-    /* ---------------------------------------------
-       LIBRARY BOOKS
-    --------------------------------------------- */
-
-    const libraryBooks =
-      Array.isArray(
-        data.books
-      )
-        ? data.books
-        : [];
-
-
-    /* ---------------------------------------------
-       EMPTY LIBRARY
-    --------------------------------------------- */
-
-    if (
-      libraryBooks.length === 0
-    ) {
-
+    if (libraryList.length === 0) {
       message.innerHTML = `
         You haven't purchased any books yet.
-
-        <a
-          href="books.html"
-
-          style="
-            color:#b8893d;
-            font-weight:700;
-          "
-        >
-          Explore books →
-        </a>
+        <a href="books.html" style="color:#b8893d;font-weight:700;">Explore books →</a>
       `;
-
-
-      grid.innerHTML =
-        "";
-
+      grid.innerHTML = "";
       return;
-
     }
 
-
-    /* ---------------------------------------------
-       LIBRARY COUNT
-    --------------------------------------------- */
-
     message.textContent =
-      `${libraryBooks.length} book${
-        libraryBooks.length === 1
-          ? ""
-          : "s"
-      } in your library.`;
+      `${libraryList.length} book${libraryList.length === 1 ? "" : "s"} in your library.`;
 
-
-    /* ---------------------------------------------
-       RENDER BOOKS
-    --------------------------------------------- */
-
-    grid.innerHTML =
-      libraryBooks
-        .map(
-          libraryBookCard
-        )
-        .join("");
-
+    grid.innerHTML = libraryList.map(libraryBookCard).join("");
 
   } catch (error) {
-
-    console.error(
-      "Santiano Library error:",
-      error
-    );
-
-
-    message.textContent =
-      error.message ||
-      "Unable to load your library.";
-
+    console.error("Santiano Library error:", error);
+    message.textContent = error.message || "Unable to load your library.";
   }
 }
 
 
-/* =====================================================
-   LOGOUT
-===================================================== */
+/* ---------- logout ---------- */
 
 function logout() {
-
-  localStorage.removeItem(
-    "santianoToken"
-  );
-
-  localStorage.removeItem(
-    "santianoUser"
-  );
-
-  localStorage.removeItem(
-    "santianoPendingOrder"
-  );
-
-  localStorage.removeItem(
-    "santianoRepurchase"
-  );
-
-  localStorage.removeItem(
-    "santianoRepurchaseOriginalCart"
-  );
-
-  localStorage.removeItem(
+  [
+    "santianoToken",
+    "santianoUser",
+    "santianoPendingOrder",
+    "santianoRepurchase",
+    "santianoRepurchaseOriginalCart",
     "santianoRepurchaseCart"
-  );
+  ].forEach(key => localStorage.removeItem(key));
 
-
-  window.location.href =
-    "login.html";
+  window.location.href = "login.html";
 }
 
 
-/* =====================================================
-   LOGOUT BUTTON
-===================================================== */
+/* ---------- page start ---------- */
 
-function setupLogout() {
+document.addEventListener("DOMContentLoaded", () => {
+  let cart = [];
 
-  const button =
-    document.getElementById(
-      "logoutButton"
-    );
-
-
-  if (!button) {
-    return;
+  try {
+    cart = JSON.parse(localStorage.getItem(getCartKey()) || "[]");
+    if (!Array.isArray(cart)) cart = [];
+  } catch {
+    cart = [];
   }
 
+  const count = cart.reduce((total, item) => total + Number(item.qty || 0), 0);
 
-  button.addEventListener(
-    "click",
-    logout
-  );
-}
+  document.querySelectorAll("[data-cart-count]").forEach(el => {
+    el.textContent = count;
+  });
 
+  loadLibrary();
+});
 
-/* =====================================================
-   PAGE START
-===================================================== */
-
-document.addEventListener(
-  "DOMContentLoaded",
-  () => {
-
-    const user =
-      getUser();
-
-
-    const cartKey =
-      getCartKey();
-
-
-    let cart = [];
-
-
-    try {
-
-      cart =
-        JSON.parse(
-          localStorage.getItem(
-            cartKey
-          ) || "[]"
-        );
-
-
-      if (
-        !Array.isArray(
-          cart
-        )
-      ) {
-
-        cart = [];
-
-      }
-
-    } catch {
-
-      cart = [];
-
-    }
-
-
-    /* ---------------------------------------------
-       CART COUNT
-    --------------------------------------------- */
-
-    const cartCount =
-      cart.reduce(
-        (
-          total,
-          item
-        ) =>
-          total +
-          Number(
-            item.qty || 0
-          ),
-        0
-      );
-
-
-    document
-      .querySelectorAll(
-        "[data-cart-count]"
-      )
-      .forEach(
-        element => {
-
-          element.textContent =
-            cartCount;
-
-        }
-      );
-
-
-    /* ---------------------------------------------
-       USER NAME
-    --------------------------------------------- */
-
-    const nameElement =
-      document.querySelector(
-        "[data-user-name]"
-      );
-
-
-    if (
-      nameElement &&
-      user
-    ) {
-
-      nameElement.textContent =
-        user.full_name ||
-        user.name ||
-        "Reader";
-
-    }
-
-
-    /* ---------------------------------------------
-       INITIALIZE
-    --------------------------------------------- */
-
-    setupLogout();
-
-    loadLibrary();
-
-  }
-);
+/* Refresh the buttons when the user presses Back from the download page */
+window.addEventListener("pageshow", event => {
+  if (event.persisted) loadLibrary();
+});
