@@ -397,10 +397,8 @@ async function downloadBook(
        OPEN TEMPORARY DOWNLOAD PAGE
     --------------------------------------------- */
 
-    window.open(
-      temporaryPage.href,
-      "_blank"
-    );
+    window.location.href =
+      temporaryPage.href;
 
 
     /* ---------------------------------------------
@@ -1003,7 +1001,7 @@ function libraryBookCard(
 
         ${
           book.media_type === "video"
-            ? `<a href="paid-video-watch.html?id=${Number(book.id)}">WATCH</a>`
+            ? `<a class="btn" href="paid-video-watch.html?id=${Number(book.id)}">WATCH</a>`
             : `<button
           type="button"
 
