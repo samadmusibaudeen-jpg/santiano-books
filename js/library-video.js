@@ -1001,7 +1001,7 @@ function libraryBookCard(
 
         ${
           book.media_type === "video"
-            ? `<a class="btn" href="paid-video-watch.html?id=${Number(book.id)}">WATCH</a>`
+            ? `<a class="btn" href="/paid-video-watch?id=${Number(book.id)}">WATCH</a>`
             : `<button
           type="button"
 
